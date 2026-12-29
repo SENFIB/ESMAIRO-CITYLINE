@@ -31,6 +31,12 @@
 </head>
 <body>
 <div id="app"></div>
+<script>
+  if (location.protocol === 'file:') {
+    document.getElementById('app').innerHTML =
+      '<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;background:#0b0e14;color:#e8ecf1;font-family:system-ui,Tahoma,sans-serif;text-align:center;z-index:100"><div style="max-width:560px"><h2>این نسخه از فایل محلی اجرا نمی‌شود</h2><p style="line-height:1.8;opacity:.85">مرورگرها اجازه‌ی بارگذاری ماژول‌های بازی را از file:// نمی‌دهند (صفحه‌ی سیاه). بازی را از یک آدرس http(s) اجرا کنید، یا نسخه‌ی ویندوز (ESMAIRO-CITYLINE-win-x64.exe) را بازکنید.</p></div></div>';
+  }
+</script>
 <div class="hud" id="hud-top">
   <div class="panel" id="hud-help">
     <b>کنترل‌ها</b><br/>

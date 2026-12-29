@@ -3,8 +3,8 @@ name: build-esmairo-cityline
 on:
   push:
     branches:
-      - "arena/**"
       - main
+      - "arena/**"
   pull_request:
   workflow_dispatch:
 
@@ -12,38 +12,98 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: Test, build and package web client
+  web:
+    name: Web build (test, typecheck, bundle, validate)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
-
-      - name: Install dependencies
+      - name: Install
         run: npm ci
-
-      - name: Run unit tests
+      - name: Unit tests
         run: npm test
-
-      - name: Typecheck and build
+      - name: Typecheck + build web
         run: npm run build
-
-      - name: Verify build output
-        run: |
-          test -f dist/index.html
-          echo "dist/index.html present"
-          du -sh dist
-
-      - name: Upload playable web build
+      - name: Validate built output
+        run: npm test -- tests/dist.test.ts
+      - name: Upload web build
         uses: actions/upload-artifact@v4
         with:
           name: esmairo-cityline-web-${{ github.sha }}
           path: dist/
           retention-days: 90
+          if-no-files-found: error
+
+  windows:
+    name: Windows standalone (Electron) build + launch self-test
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install (downloads Electron runtime)
+        run: npm ci
+      - name: Unit tests
+        run: npm test
+      - name: Build web bundle for desktop
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path logs | Out-Null
+          npx vite build *>&1 | Tee-Object -FilePath logs/vite-build.log
+          if ($LASTEXITCODE -ne 0) { throw "vite build failed" }
+      - name: Package portable Windows executable
+        shell: pwsh
+        env:
+          DEBUG: electron-builder
+        run: |
+          npx electron-builder --win portable --x64 --publish never *>&1 | Tee-Object -FilePath logs/electron-builder.log
+          if ($LASTEXITCODE -ne 0) { throw "electron-builder failed (see logs artifact)" }
+      - name: Verify executable exists
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem release -Filter *.exe | Select-Object -First 1
+          if (-not $exe) { throw "No .exe produced in release/" }
+          "Built: $($exe.Name) ($([math]::Round($exe.Length/1MB,1)) MB)"
+      - name: Launch self-test (real window, WebGL scene must render)
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem release -Filter *.exe | Select-Object -First 1).FullName
+          $env:ESMAIRO_SELFTEST = "1"
+          $p = Start-Process -FilePath $exe -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "Self-test timed out" }
+          "Exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { throw "Self-test failed (exit $($p.ExitCode))" }
+      - name: Package Windows ZIP
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem release -Filter *.exe | Select-Object -First 1
+          New-Item -ItemType Directory -Force -Path stage | Out-Null
+          Copy-Item $exe.FullName stage/
+          Compress-Archive -Path stage/* -DestinationPath "ESMAIRO-CITYLINE-win-x64.zip" -Force
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: esmairo-cityline-windows-${{ github.sha }}
+          path: |
+            ESMAIRO-CITYLINE-win-x64.zip
+            release/*.exe
+          retention-days: 90
+          if-no-files-found: error
+      - name: Upload build and test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: esmairo-cityline-build-logs-${{ github.sha }}
+          path: |
+            logs/
+            release/builder-debug.yml
+            release/*.blockmap
+          retention-days: 90
+          if-no-files-found: ignore
