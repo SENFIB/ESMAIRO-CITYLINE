@@ -53,7 +53,6 @@
           ]
         }
       ],
-      "icon": "build/icon.ico",
       "artifactName": "ESMAIRO-CITYLINE-${version}-win-x64.${ext}",
       "signAndEditExecutable": false,
       "forceCodeSigning": false
