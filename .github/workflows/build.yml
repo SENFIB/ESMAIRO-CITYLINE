@@ -1,0 +1,26 @@
+name: Build ESMAIRO CITYLINE
+on:
+  push:
+    branches: [main, "arena/*"]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Upload playable web build
+        uses: actions/upload-artifact@v4
+        with:
+          name: esmairo-cityline-web-${{ github.sha }}
+          path: dist/
+          retention-days: 90
+      - name: Verify dist
+        run: test -f dist/index.html && echo "Build OK: dist/index.html exists" && du -sh dist/
