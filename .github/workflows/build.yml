@@ -52,14 +52,17 @@ jobs:
         run: npm ci
       - name: Unit tests
         run: npm test
-      - name: Build game + portable Windows executable
+      - name: Build web bundle for desktop
         shell: pwsh
-        env:
-          DEBUG: electron-builder
         run: |
           New-Item -ItemType Directory -Force -Path logs | Out-Null
           npx vite build *>&1 | Tee-Object -FilePath logs/vite-build.log
           if ($LASTEXITCODE -ne 0) { throw "vite build failed" }
+      - name: Package portable Windows executable
+        shell: pwsh
+        env:
+          DEBUG: electron-builder
+        run: |
           npx electron-builder --win portable --x64 --publish never *>&1 | Tee-Object -FilePath logs/electron-builder.log
           if ($LASTEXITCODE -ne 0) { throw "electron-builder failed (see logs artifact)" }
       - name: Verify executable exists
