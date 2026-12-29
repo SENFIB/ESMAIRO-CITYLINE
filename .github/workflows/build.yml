@@ -1,0 +1,49 @@
+name: build-esmairo-cityline
+
+on:
+  push:
+    branches:
+      - "arena/**"
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test, build and package web client
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Typecheck and build
+        run: npm run build
+
+      - name: Verify build output
+        run: |
+          test -f dist/index.html
+          echo "dist/index.html present"
+          du -sh dist
+
+      - name: Upload playable web build
+        uses: actions/upload-artifact@v4
+        with:
+          name: esmairo-cityline-web-${{ github.sha }}
+          path: dist/
+          retention-days: 90
