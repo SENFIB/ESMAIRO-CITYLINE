@@ -53,7 +53,15 @@ jobs:
       - name: Unit tests
         run: npm test
       - name: Build game + portable Windows executable
-        run: npm run dist:win
+        shell: pwsh
+        env:
+          DEBUG: electron-builder
+        run: |
+          New-Item -ItemType Directory -Force -Path logs | Out-Null
+          npx vite build *>&1 | Tee-Object -FilePath logs/vite-build.log
+          if ($LASTEXITCODE -ne 0) { throw "vite build failed" }
+          npx electron-builder --win portable --x64 --publish never *>&1 | Tee-Object -FilePath logs/electron-builder.log
+          if ($LASTEXITCODE -ne 0) { throw "electron-builder failed (see logs artifact)" }
       - name: Verify executable exists
         shell: pwsh
         run: |
@@ -85,3 +93,14 @@ jobs:
             release/*.exe
           retention-days: 90
           if-no-files-found: error
+      - name: Upload build and test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: esmairo-cityline-build-logs-${{ github.sha }}
+          path: |
+            logs/
+            release/builder-debug.yml
+            release/*.blockmap
+          retention-days: 90
+          if-no-files-found: ignore
