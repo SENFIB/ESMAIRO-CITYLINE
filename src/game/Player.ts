@@ -28,8 +28,10 @@ export class Player {
     scene.add(this.group);
   }
 
-  update(dt: number, moveX: number, moveZ: number, camYaw: number, run: boolean, jump: boolean, colliders: THREE.Box3[]) {
-    const speed = run ? 9 : 4.2;
+  update(dt: number, moveX: number, moveZ: number, camYaw: number, run: boolean, jump: boolean, colliders: THREE.Box3[], crouch = false) {
+    const speed = crouch ? 2 : run ? 9 : 4.2;
+    const targetScaleY = crouch ? 0.68 : 1;
+    this.group.scale.y += (targetScaleY - this.group.scale.y) * Math.min(1, dt * 12);
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
     const wx = moveX * cos - moveZ * sin;
     const wz = moveX * sin + moveZ * cos;
@@ -51,7 +53,7 @@ export class Player {
       legL.rotation.x *= 0.8; legR.rotation.x *= 0.8; armL.rotation.x *= 0.8; armR.rotation.x *= 0.8;
     }
     // gravity / jump
-    if (jump && this.grounded) { this.velY = 7.5; this.grounded = false; }
+    if (jump && this.grounded && !crouch) { this.velY = 7.5; this.grounded = false; }
     this.velY -= 22 * dt;
     this.pos.y += this.velY * dt;
     if (this.pos.y <= 0) { this.pos.y = 0; this.velY = 0; this.grounded = true; }
