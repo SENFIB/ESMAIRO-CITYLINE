@@ -5,6 +5,7 @@ import { Player } from './Player';
 import { Vehicle, VEHICLE_CATALOG } from './Vehicle';
 import { Environment } from './Environment';
 import { Pedestrians, Traffic } from './NPCs';
+import { CameraRig, CameraMode } from './CameraRig';
 import { loadSettings, saveSettings, GameSettings } from './Settings';
 
 export class Game {
@@ -18,16 +19,18 @@ export class Game {
   env: Environment;
   peds: Pedestrians;
   traffic: Traffic;
+  rig = new CameraRig();
   settings: GameSettings;
   inVehicle = false;
-  camYaw = Math.PI;
-  camPitch = 0.32;
-  camDist = 9;
+  /** True while the cursor is not captured (pause menu / before first click). */
+  paused = true;
   clock = new THREE.Clock();
   private minimap: HTMLCanvasElement;
   private toastTimer = 0;
+  private container: HTMLElement;
 
   constructor(container: HTMLElement) {
+    this.container = container;
     this.settings = loadSettings();
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setSize(container.clientWidth, container.clientHeight);
@@ -39,7 +42,7 @@ export class Game {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(this.renderer.domElement);
 
-    this.camera = new THREE.PerspectiveCamera(62, container.clientWidth / container.clientHeight, 0.1, 1200);
+    this.camera = new THREE.PerspectiveCamera(58, container.clientWidth / container.clientHeight, 0.1, 1200);
     this.scene.background = new THREE.Color(0x87b5e5);
     this.scene.fog = new THREE.Fog(0xcfe4ff, 80, 520);
 
@@ -54,6 +57,9 @@ export class Game {
     this.env.setRain(this.settings.rain, this.scene);
     this.minimap = document.getElementById('minimap') as HTMLCanvasElement;
 
+    this.rig.settings = { sensitivity: this.settings.mouseSensitivity, invertY: this.settings.invertMouseY };
+    this.input.onLockChange = (locked) => this.setPaused(!locked);
+
     window.addEventListener('resize', () => {
       this.camera.aspect = container.clientWidth / container.clientHeight;
       this.camera.updateProjectionMatrix();
@@ -61,7 +67,18 @@ export class Game {
     });
     this.bindUI();
     this.applyQuality();
+    this.setPaused(true);
   }
+
+  private setPaused(p: boolean) {
+    this.paused = p;
+    const menu = document.getElementById('pause');
+    if (menu) menu.style.display = p ? 'flex' : 'none';
+    const hint = document.getElementById('pause-hint');
+    if (hint) hint.textContent = this.hasPlayed ? 'بازی مکث شد' : 'برای شروع، روی صفحه کلیک کنید';
+    if (!p) this.hasPlayed = true;
+  }
+  private hasPlayed = false;
 
   private pixelRatio() {
     if (this.settings.quality === 'low') return 1;
@@ -86,13 +103,27 @@ export class Game {
     const t = document.getElementById('set-time') as HTMLInputElement;
     const r = document.getElementById('set-rain') as HTMLInputElement;
     const tr = document.getElementById('set-traffic') as HTMLInputElement;
+    const sens = document.getElementById('set-sens') as HTMLInputElement;
+    const inv = document.getElementById('set-invert') as HTMLInputElement;
     q.value = this.settings.quality; t.value = String(this.settings.timeOfDay);
     r.checked = this.settings.rain; tr.checked = this.settings.traffic;
+    sens.value = String(this.settings.mouseSensitivity); inv.checked = this.settings.invertMouseY;
     q.onchange = () => { this.settings.quality = q.value as GameSettings['quality']; saveSettings(this.settings); this.applyQuality(); };
     t.oninput = () => { this.settings.timeOfDay = Number(t.value); saveSettings(this.settings); this.env.setTime(this.settings.timeOfDay); };
     r.onchange = () => { this.settings.rain = r.checked; saveSettings(this.settings); this.env.setRain(r.checked, this.scene); };
     tr.onchange = () => { this.settings.traffic = tr.checked; saveSettings(this.settings); this.peds.group.visible = tr.checked; this.traffic.group.visible = tr.checked; };
+    sens.oninput = () => {
+      this.settings.mouseSensitivity = Number(sens.value);
+      this.rig.settings.sensitivity = this.settings.mouseSensitivity;
+      saveSettings(this.settings);
+    };
+    inv.onchange = () => {
+      this.settings.invertMouseY = inv.checked;
+      this.rig.settings.invertY = inv.checked;
+      saveSettings(this.settings);
+    };
     (document.getElementById('phone-close') as HTMLButtonElement).onclick = () => document.getElementById('phone')!.classList.remove('open');
+    (document.getElementById('pause-resume') as HTMLButtonElement).onclick = () => this.input.requestLock();
     this.peds.group.visible = this.settings.traffic;
     this.traffic.group.visible = this.settings.traffic;
   }
@@ -103,100 +134,86 @@ export class Game {
     this.toastTimer = 2.5;
   }
 
-  private handleKeys() {
-    const k = this.input.keys;
-    // edge-triggered via keydown set + manual tracking
-    if (this.input.down('KeyE') && !this._eHeld) {
-      this._eHeld = true;
+  private handleActions() {
+    const inp = this.input;
+    if (inp.wasPressed('KeyF')) {
       if (!this.inVehicle) {
-        const d = this.player.pos.distanceTo(new THREE.Vector3(this.vehicle.state.x, 0, this.vehicle.state.z));
-        if (d < 4.5) { this.inVehicle = true; this.toast('سوار شدید — رانندگی با WASD'); }
-        else this.toast('به ماشین نزدیک‌تر شو (E)');
+        const d = Math.hypot(this.player.pos.x - this.vehicle.state.x, this.player.pos.z - this.vehicle.state.z);
+        if (d < 4.5) { this.inVehicle = true; this.toast('سوار شدید — W/S گاز و ترمز، A/D فرمان'); }
+        else this.toast('به ماشین نزدیک‌تر شوید (F)');
       } else {
         this.inVehicle = false;
         this.player.pos.set(this.vehicle.state.x + 2.2, 0, this.vehicle.state.z);
         this.vehicle.state.speed = 0;
-        this.toast('پیاده شدی');
+        this.toast('پیاده شدید');
       }
     }
-    if (!this.input.down('KeyE')) this._eHeld = false;
-    if (this.input.down('KeyL') && !this._lHeld) { this._lHeld = true; this.vehicle.setLights(!this.vehicle.lightsOn); }
-    if (!this.input.down('KeyL')) this._lHeld = false;
-    if (this.input.down('KeyR') && !this._rHeld) {
-      this._rHeld = true;
+    if (inp.wasPressed('KeyL')) this.vehicle.setLights(!this.vehicle.lightsOn);
+    if (inp.wasPressed('KeyR')) {
       this.settings.rain = !this.settings.rain;
       (document.getElementById('set-rain') as HTMLInputElement).checked = this.settings.rain;
       saveSettings(this.settings); this.env.setRain(this.settings.rain, this.scene);
     }
-    if (!this.input.down('KeyR')) this._rHeld = false;
-    if (this.input.down('KeyT') && !this._tHeld) {
-      this._tHeld = true;
+    if (inp.wasPressed('KeyT')) {
       this.settings.timeOfDay = (this.settings.timeOfDay + 3) % 24;
       (document.getElementById('set-time') as HTMLInputElement).value = String(this.settings.timeOfDay);
       saveSettings(this.settings); this.env.setTime(this.settings.timeOfDay);
     }
-    if (!this.input.down('KeyT')) this._tHeld = false;
-    if (this.input.down('Tab') && !this._tabHeld) {
-      this._tabHeld = true;
-      document.getElementById('phone')!.classList.toggle('open');
+    if (inp.wasPressed('Tab')) document.getElementById('phone')!.classList.toggle('open');
+    if (this.inVehicle) {
+      if (inp.wasPressed('KeyQ')) this.vehicle.indicator = this.vehicle.indicator === 'left' ? null : 'left';
+      if (inp.wasPressed('KeyX')) this.vehicle.indicator = this.vehicle.indicator === 'right' ? null : 'right';
     }
-    if (!this.input.down('Tab')) this._tabHeld = false;
-    if (this.input.down('KeyQ') && this.inVehicle) this.vehicle.indicator = this.vehicle.indicator === 'left' ? null : 'left';
-    if (this.input.down('KeyE') && this.inVehicle) { /* handled above */ }
-    // indicators: Q left, E is enter/exit so use Q/E conflict resolved: Q toggles left, hold Alt? Keep simple: Q=left, C=right
-    if (this.input.down('KeyC') && this.inVehicle && !this._cHeld) { this._cHeld = true; this.vehicle.indicator = this.vehicle.indicator === 'right' ? null : 'right'; }
-    if (!this.input.down('KeyC')) this._cHeld = false;
-    void k;
   }
-  private _eHeld = false; private _lHeld = false; private _rHeld = false; private _tHeld = false; private _tabHeld = false; private _cHeld = false;
 
   update() {
     const dt = Math.min(this.clock.getDelta(), 0.05);
-    this.handleKeys();
+    if (this.paused) {
+      this.input.consumeMouse();
+      this.input.endFrame();
+      return;
+    }
+    this.handleActions();
     const mouse = this.input.consumeMouse();
-    this.camYaw -= mouse.x * 0.004;
-    this.camPitch = THREE.MathUtils.clamp(this.camPitch + mouse.y * 0.003, -0.1, 1.1);
+    this.rig.applyMouse(mouse.x, mouse.y);
 
     const axis = this.input.axis();
+    let mode: CameraMode;
     if (this.inVehicle) {
-      const throttle = -axis.z; // W = forward
-      const steer = axis.x;
-      const brake = this.input.down('Space');
-      this.vehicle.update(dt, throttle, brake, steer, this.city.colliders);
+      const throttle = -axis.z; // W = forward, S = reverse/brake
+      const brake = this.input.down('Space') || (axis.z > 0 && this.vehicle.state.speed > 0.5);
+      this.vehicle.update(dt, throttle, brake, axis.x, this.city.colliders);
       this.player.pos.set(this.vehicle.state.x, 0, this.vehicle.state.z);
       this.player.group.visible = false;
-      this.camDist += (14 - this.camDist) * dt * 2;
+      mode = 'drive';
     } else {
       this.player.group.visible = true;
-      this.player.update(dt, axis.x, axis.z, this.camYaw, this.input.down('ShiftLeft') || this.input.down('ShiftRight'), this.input.down('Space'), this.city.colliders);
-      this.camDist += (9 - this.camDist) * dt * 2;
+      const run = this.input.down('ShiftLeft') || this.input.down('ShiftRight');
+      const crouch = this.input.down('KeyC');
+      this.player.update(dt, axis.x, axis.z, this.rig.yaw, run, this.input.down('Space'), this.city.colliders, crouch);
+      mode = run && this.player.speed > 0 ? 'run' : 'walk';
     }
+    this.input.endFrame();
 
     if (this.settings.traffic) { this.peds.update(dt); this.traffic.update(dt); }
     const focus = this.inVehicle ? new THREE.Vector3(this.vehicle.state.x, 0, this.vehicle.state.z) : this.player.pos;
     this.env.update(dt, focus);
 
-    // Camera follow
-    const target = focus.clone(); target.y = this.inVehicle ? 1.6 : 1.6;
-    const cx = target.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * this.camDist;
-    const cz = target.z + Math.cos(this.camYaw) * Math.cos(this.camPitch) * this.camDist;
-    const cy = target.y + Math.sin(this.camPitch) * this.camDist + 1.2;
-    this.camera.position.set(cx, Math.max(cy, 1.2), cz);
-    this.camera.lookAt(target);
+    this.rig.update(dt, focus, mode, this.city.colliders, this.camera);
 
     // HUD
-    const mode = document.getElementById('st-mode')!;
-    const speed = document.getElementById('st-speed')!;
-    const time = document.getElementById('st-time')!;
-    const weather = document.getElementById('st-weather')!;
-    const pos = document.getElementById('st-pos')!;
-    mode.textContent = this.inVehicle ? `🚗 ${this.vehicle.def.name}` : '🚶 پیاده';
-    speed.textContent = this.inVehicle ? `${this.vehicle.kmh} km/h` : `${Math.round(this.player.speed * 3.6)} km/h`;
+    const mEl = document.getElementById('st-mode')!;
+    const sEl = document.getElementById('st-speed')!;
+    const tEl = document.getElementById('st-time')!;
+    const wEl = document.getElementById('st-weather')!;
+    const pEl = document.getElementById('st-pos')!;
+    mEl.textContent = this.inVehicle ? `🚗 ${this.vehicle.def.name}` : '🚶 پیاده';
+    sEl.textContent = this.inVehicle ? `${this.vehicle.kmh} km/h` : `${Math.round(this.player.speed * 3.6)} km/h`;
     const hh = Math.floor(this.env.timeOfDay), mm = Math.floor((this.env.timeOfDay % 1) * 60);
-    time.textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
-    (document.getElementById('phone-clock') as HTMLElement).textContent = time.textContent;
-    weather.textContent = this.settings.rain ? '🌧 باران' : '☀️ آفتابی';
-    pos.textContent = `X:${focus.x.toFixed(0)} Z:${focus.z.toFixed(0)}`;
+    tEl.textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+    (document.getElementById('phone-clock') as HTMLElement).textContent = tEl.textContent;
+    wEl.textContent = this.settings.rain ? '🌧 باران' : '☀️ آفتابی';
+    pEl.textContent = `X:${focus.x.toFixed(0)} Z:${focus.z.toFixed(0)}${this.rig.obstructed ? ' · دوربین مسدود' : ''}`;
     if (this.toastTimer > 0) { this.toastTimer -= dt; if (this.toastTimer <= 0) document.getElementById('toast')!.style.display = 'none'; }
     this.drawMinimap(focus);
   }
@@ -211,10 +228,8 @@ export class Game {
       g.beginPath(); g.moveTo(p, 0); g.lineTo(p, S); g.stroke();
       g.beginPath(); g.moveTo(0, p); g.lineTo(S, p); g.stroke();
     }
-    // player
     g.fillStyle = '#38bdf8';
     g.beginPath(); g.arc(75 + focus.x * scale, 75 + focus.z * scale, 4, 0, Math.PI * 2); g.fill();
-    // vehicle
     g.fillStyle = '#f87171';
     g.beginPath(); g.arc(75 + this.vehicle.state.x * scale, 75 + this.vehicle.state.z * scale, 3, 0, Math.PI * 2); g.fill();
   }

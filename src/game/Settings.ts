@@ -4,9 +4,11 @@ export interface GameSettings {
   timeOfDay: number; // 0-24
   rain: boolean;
   traffic: boolean;
+  mouseSensitivity: number; // 0.2 .. 3
+  invertMouseY: boolean;
 }
 const KEY = 'esmairo-settings-v1';
-export const defaultSettings: GameSettings = { quality: 'medium', timeOfDay: 12, rain: false, traffic: true };
+export const defaultSettings: GameSettings = { quality: 'medium', timeOfDay: 12, rain: false, traffic: true, mouseSensitivity: 1, invertMouseY: false };
 export function loadSettings(): GameSettings {
   try {
     const raw = localStorage.getItem(KEY);

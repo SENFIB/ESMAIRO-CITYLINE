@@ -1,25 +1,64 @@
+/**
+ * Keyboard + mouse input.
+ * Mouse look uses the Pointer Lock API: after one click on the game canvas the cursor is captured
+ * and raw mouse movement rotates the camera directly, with NO mouse button held.
+ * ESC releases the capture (the browser does this itself) and the game opens its pause menu.
+ */
 export class Input {
-  keys = new Set<string>();
-  mouseDX = 0; mouseDY = 0;
-  private el: HTMLElement;
-  constructor(el: HTMLElement) {
-    this.el = el;
+  readonly keys = new Set<string>();
+  private pressedThisFrame = new Set<string>();
+  private mouseDX = 0;
+  private mouseDY = 0;
+  locked = false;
+  onLockChange: ((locked: boolean) => void) | null = null;
+  private canvas: HTMLElement;
+
+  constructor(canvas: HTMLElement) {
+    this.canvas = canvas;
     window.addEventListener('keydown', (e) => {
-      if (e.code === 'Tab') e.preventDefault();
+      if (e.code === 'Tab' || e.code === 'Space') e.preventDefault();
+      if (!e.repeat && !this.keys.has(e.code)) this.pressedThisFrame.add(e.code);
       this.keys.add(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
-    let dragging = false, lx = 0, ly = 0;
-    el.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; el.setPointerCapture(e.pointerId); });
-    el.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
-      this.mouseDX += e.clientX - lx; this.mouseDY += e.clientY - ly;
-      lx = e.clientX; ly = e.clientY;
+    window.addEventListener('blur', () => this.keys.clear());
+
+    canvas.addEventListener('click', () => this.requestLock());
+    document.addEventListener('pointerlockchange', () => {
+      this.locked = document.pointerLockElement === canvas;
+      if (!this.locked) { this.keys.clear(); this.mouseDX = 0; this.mouseDY = 0; }
+      this.onLockChange?.(this.locked);
     });
-    el.addEventListener('pointerup', () => dragging = false);
+    document.addEventListener('pointerlockerror', () => this.onLockChange?.(false));
+    document.addEventListener('mousemove', (e) => {
+      if (!this.locked) return;
+      this.mouseDX += e.movementX;
+      this.mouseDY += e.movementY;
+    });
   }
+
+  requestLock() {
+    if (this.locked) return;
+    try {
+      const p = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
+      p?.catch?.(() => this.onLockChange?.(false));
+    } catch {
+      this.onLockChange?.(false);
+    }
+  }
+
   down(code: string) { return this.keys.has(code); }
-  consumeMouse() { const d = { x: this.mouseDX, y: this.mouseDY }; this.mouseDX = 0; this.mouseDY = 0; return d; }
+  /** True once per physical key press (not on auto-repeat). */
+  wasPressed(code: string) { return this.pressedThisFrame.has(code); }
+  /** Call once per frame after consuming input. */
+  endFrame() { this.pressedThisFrame.clear(); }
+
+  consumeMouse() {
+    const d = { x: this.mouseDX, y: this.mouseDY };
+    this.mouseDX = 0; this.mouseDY = 0;
+    return d;
+  }
+
   axis() {
     return {
       x: (this.down('KeyD') ? 1 : 0) - (this.down('KeyA') ? 1 : 0),
