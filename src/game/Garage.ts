@@ -27,7 +27,7 @@ export interface GameSave {
 export const DEFAULT_SAVE: GameSave = {
   version: 1,
   vehicle: { paint: 'carmine', rims: 'chrome', tuning: 'sport', stored: false },
-  world: { player: { x: -2.5, z: -26 }, car: { x: -4.5, z: -20, heading: 0 } },
+  world: { player: { x: -2.5, z: -26 }, car: { x: -30, z: -10, heading: 0 } },
 };
 
 export const SAVE_KEY = 'esmairo-save-v1';

@@ -49,6 +49,15 @@ Update this file at every milestone. Never mark an item done without a test or a
 - Browser harness scripts in `/home/user/pwtest/` (outside the repo) need a `VITE_TEST_HOOKS=1` build to run.
 - Not yet done: enter/exit regression tests, exterior driver visibility, city, NPCs, traffic.
 
+## Update (city milestone 1)
+
+- New `src/game/CityPlan.ts`: 5x5 district map (downtown, commercial, residential, industrial, park, parking), deterministic per-block building plans, `districtAtWorld`.
+- `World.ts` rewritten to use the plans: district-coloured block surfaces, towers with setback crowns, storefront bands, pitched residential roofs, warehouses with stacks, park trees, parking stall markings, building and tree colliders.
+- Fixed a real defect: roads were drawn through block centres. Roads now lie on block-cell boundaries (`roadLine`). Streetlights and parked cars follow the same grid. The garage car spawn moved from (-4.5,-20) (inside a block) to (-30,-10) (on the road).
+- Tests: `tests/city-plan.test.ts` (district coverage, block containment, height character, road alignment, spawn on road). Total 61 passing.
+- Browser: `city-downtown.png`, `city-residential.png`, `city-commercial` checked; no console errors.
+- Not yet: NPCs, traffic, enterable interiors, roads with lane markings, highways, landmarks.
+
 ## Known issues (open)
 
 1. Seated legs and hips are not visually confirmed. The seat-to-pedal distance is near the leg reach (~0.87 m).
