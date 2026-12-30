@@ -58,6 +58,15 @@ Update this file at every milestone. Never mark an item done without a test or a
 - Browser: `city-downtown.png`, `city-residential.png`, `city-commercial` checked; no console errors.
 - Not yet: NPCs, traffic, enterable interiors, roads with lane markings, highways, landmarks.
 
+## Update (pedestrian NPCs, partial)
+
+- `src/game/PedestrianSim.ts` (pure): sidewalk graph built from the road grid (lanes 8 m from road centres), edges rejected if they cross buildings, crosswalk edges flagged where they cross a road line. Agents wander, idle, face the player within 3 m, yield to a moving vehicle ahead within 6 m, separate from each other, spawn in a 25-60 m ring by district density, despawn beyond 110 m, cap 60.
+- `src/game/Pedestrians.ts`: wraps the sim; pool of 14 cloned Xbot visuals assigned to the nearest agents within 70 m (walk/idle blend).
+- `NPCs.ts` now only holds the placeholder `Traffic` (milestone 3).
+- Tests: `tests/pedestrian-sim.test.ts` (10). Total 71 passing. Typecheck clean. Normal build clean.
+- Browser: no console errors, 3 agents spawned in ~3 s at SwiftShader frame rate; NO pedestrian is visible in `ped-2.png`. NPC visuals are NOT visually verified. Next: check spawn rate at real frame times, put the camera near a populated sidewalk, verify the walk/idle clips on the visuals.
+- Not yet: traffic, NPC appearance variety beyond tint, daily routines beyond random pauses.
+
 ## Known issues (open)
 
 1. Seated legs and hips are not visually confirmed. The seat-to-pedal distance is near the leg reach (~0.87 m).

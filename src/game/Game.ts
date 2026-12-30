@@ -5,7 +5,8 @@ import { buildCity, CityLayout } from './World';
 import { Player } from './Player';
 import { Vehicle, CONCEPT_GT } from './Vehicle';
 import { Environment } from './Environment';
-import { Pedestrians, Traffic } from './NPCs';
+import { Traffic } from './NPCs';
+import { Pedestrians } from './Pedestrians';
 import { CameraRig, CameraMode, chaseTargetYaw, easeYawToward } from './CameraRig';
 import { loadCharacter } from './CharacterModel';
 import { VehicleFlow } from './VehicleFlow';
@@ -39,7 +40,7 @@ export class Game {
   player: Player;
   vehicle: Vehicle | null = null;
   env: Environment;
-  peds: Pedestrians;
+  peds: Pedestrians | null = null;
   traffic: Traffic;
   rig = new CameraRig();
   settings: GameSettings;
@@ -87,7 +88,6 @@ export class Game {
     this.city = buildCity(this.scene);
     this.player = new Player(this.scene);
     this.env = new Environment(this.scene, this.city.roadMaterial);
-    this.peds = new Pedestrians(this.scene);
     this.traffic = new Traffic(this.scene);
     this.env.setTime(this.settings.timeOfDay);
     this.env.setRain(this.settings.rain, this.scene);
@@ -112,6 +112,8 @@ export class Game {
     this.setHint('در حال بارگذاری شخصیت و خودرو…');
     const [char, vehicle] = await Promise.all([loadCharacter(), Vehicle.create(this.scene, CONCEPT_GT)]);
     this.player.attach(char);
+    this.peds = new Pedestrians(this.scene, char, this.city);
+    this.peds.group.visible = this.settings.traffic;
     this.vehicle = vehicle;
     this.applySave();
     this.buildGaragePanel();
@@ -193,7 +195,7 @@ export class Game {
     q.onchange = () => { this.settings.quality = q.value as GameSettings['quality']; saveSettings(this.settings); this.applyQuality(); };
     t.oninput = () => { this.settings.timeOfDay = Number(t.value); saveSettings(this.settings); this.env.setTime(this.settings.timeOfDay); };
     r.onchange = () => { this.settings.rain = r.checked; saveSettings(this.settings); this.env.setRain(r.checked, this.scene); };
-    tr.onchange = () => { this.settings.traffic = tr.checked; saveSettings(this.settings); this.peds.group.visible = tr.checked; this.traffic.group.visible = tr.checked; };
+    tr.onchange = () => { this.settings.traffic = tr.checked; saveSettings(this.settings); if (this.peds) this.peds.group.visible = tr.checked; this.traffic.group.visible = tr.checked; };
     sens.oninput = () => {
       this.settings.mouseSensitivity = Number(sens.value);
       this.rig.settings.sensitivity = this.settings.mouseSensitivity;
@@ -207,7 +209,6 @@ export class Game {
     (document.getElementById('phone-close') as HTMLButtonElement).onclick = () => document.getElementById('phone')!.classList.remove('open');
     (document.getElementById('pause-resume') as HTMLButtonElement).onclick = () => this.input.requestLock();
     (document.getElementById('pause-save') as HTMLButtonElement).onclick = () => this.toast(this.autosave() ? 'ذخیره شد' : 'ذخیره‌سازی در این مرورگر ممکن نیست');
-    this.peds.group.visible = this.settings.traffic;
     this.traffic.group.visible = this.settings.traffic;
   }
 
@@ -480,7 +481,7 @@ export class Game {
     }
     this.player.setHeadHidden(cockpit);
 
-    if (this.settings.traffic) { this.peds.update(dt); this.traffic.update(dt); }
+    if (this.settings.traffic) { this.peds?.update(dt, { x: this.player.pos.x, z: this.player.pos.z }, this.vehicleSnapshots()); this.traffic.update(dt); }
     this.env.update(dt, focus);
 
     if (cockpit) {
@@ -491,6 +492,13 @@ export class Game {
 
     this.input.endFrame();
     this.updateHud(focus);
+  }
+
+  /** Vehicle positions for pedestrian awareness (the player's car; traffic joins in milestone 3). */
+  private vehicleSnapshots(): { x: number; z: number; heading: number; speed: number }[] {
+    const v = this.vehicle;
+    if (!v) return [];
+    return [{ x: v.state.x, z: v.state.z, heading: v.state.heading, speed: v.state.speed }];
   }
 
   /**
