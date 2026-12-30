@@ -8,12 +8,15 @@
     "dev": "vite --host 0.0.0.0 --port 5173",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 0.0.0.0 --port 4173",
-    "test": "vitest run",
+    "test": "npm run assets && vitest run",
     "typecheck": "tsc --noEmit",
-    "desktop:run": "vite build && electron electron/main.cjs",
-    "selftest:desktop": "vite build && cross-env ESMAIRO_SELFTEST=1 electron electron/main.cjs",
-    "dist:win": "vite build && electron-builder --win portable --x64 --publish never",
-    "test:dist": "vitest run tests/dist.test.ts"
+    "desktop:run": "npm run assets && vite build && electron electron/main.cjs",
+    "selftest:desktop": "npm run assets && vite build && cross-env ESMAIRO_SELFTEST=1 electron electron/main.cjs",
+    "dist:win": "npm run assets && vite build && electron-builder --win portable --x64 --publish never",
+    "test:dist": "vitest run tests/dist.test.ts",
+    "assets": "node scripts/fetch-assets.mjs",
+    "prebuild": "node scripts/fetch-assets.mjs",
+    "predev": "node scripts/fetch-assets.mjs"
   },
   "dependencies": {
     "three": "^0.170.0"

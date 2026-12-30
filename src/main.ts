@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { Game } from './game/Game';
 
 const app = document.getElementById('app')!;
@@ -29,6 +30,8 @@ async function start() {
   let game: Game;
   try {
     game = new Game(app);
+    (window as unknown as { __game?: Game; __THREE__?: typeof THREE }).__game = game; // debug hook for browser tests
+    (window as unknown as { __THREE__?: typeof THREE }).__THREE__ = THREE;
   } catch (err) {
     console.error(err);
     showFatal('ساخت صحنه‌ی سه‌بعدی ناموفق بود', 'جزئیات در کنسول مرورگر ثبت شده است.');

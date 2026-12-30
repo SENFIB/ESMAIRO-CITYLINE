@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { collideCircle } from './World';
 import { CharacterAsset } from './CharacterModel';
+import { SeatPose, SeatTargets } from './SeatPose';
 
 type AnimState = 'idle' | 'walk' | 'run' | 'sneak';
 
@@ -31,6 +32,8 @@ export class Player {
   private wasGrounded = true;
   private crouchAmount = 0;
   private modelRoot: THREE.Object3D | null = null;
+  /** Procedural seated pose (null until the character is attached). */
+  seat: SeatPose | null = null;
 
   constructor(scene: THREE.Scene) {
     scene.add(this.group);
@@ -48,6 +51,7 @@ export class Player {
       this.actions.set(state, action);
     }
     this.modelRoot = asset.root;
+    this.seat = new SeatPose(asset.root);
     this.play('idle');
     this.ready = true;
   }
@@ -149,6 +153,61 @@ export class Player {
     const a = this.actions.get(state);
     if (a) a.timeScale = s;
   }
+
+  /** Walks automatically in a world direction (used while approaching a vehicle door). */
+  autoWalk(dirX: number, dirZ: number, dt: number, colliders: THREE.Box3[]) {
+    this.update(dt, dirX, dirZ, 0, false, false, colliders, false);
+  }
+
+  /**
+   * Places the character during scripted vehicle sequences. Does not run free movement.
+   * pose: 'stand' (idle), 'walk' (walk cycle along the path), 'seated' (frozen crouch pose
+   * used as the seated pose; the asset has no sitting clip).
+   */
+  place(pos: THREE.Vector3, heading: number, pose: 'stand' | 'walk' | 'seated', dt: number) {
+    this.pos.copy(pos);
+    this.grounded = true; this.velY = 0;
+    const diff = Math.atan2(Math.sin(heading - this.heading), Math.cos(heading - this.heading));
+    this.heading += diff * (1 - Math.exp(-TURN_RATE * dt));
+    this.group.position.copy(pos);
+    this.group.rotation.y = this.heading;
+    if (pose === 'walk') {
+      this.speed = WALK_SPEED;
+      this.play('walk');
+      this.setTimeScale('walk', 1);
+    } else if (pose === 'stand') {
+      this.speed = 0;
+      this.play('idle');
+    } else {
+      // Seated: the upper body keeps the idle clip; applySeat() then solves legs and arms onto the car.
+      this.speed = 0;
+      this.play('idle');
+    }
+    if (this.modelRoot) this.modelRoot.scale.y = 1;
+    if (this.mixer) this.mixer.update(dt);
+  }
+
+  /**
+   * Blends the procedural seated pose in. The body moves toward the seat by `weight` of the offset to the
+   * pelvis target, then legs and arms are solved onto the pedals and steering rim.
+   */
+  applySeat(t: SeatTargets, weight: number) {
+    if (!this.seat) return;
+    const w = THREE.MathUtils.clamp(weight, 0, 1);
+    if (w <= 0) return;
+    this.group.updateMatrixWorld(true);
+    const delta = t.hip.clone().sub(this.seat.hipWorld()).multiplyScalar(w);
+    this.group.position.add(delta);
+    this.pos.copy(this.group.position);
+    this.group.updateMatrixWorld(true);
+    this.seat.apply(t, w);
+  }
+
+  /** Hides the head only (cockpit view) so the eye is not inside the skull. */
+  setHeadHidden(hidden: boolean) { this.seat?.setHeadHidden(hidden); }
+
+  /** Hides or shows the body (e.g., when driving). */
+  setVisible(v: boolean) { this.group.visible = v; }
 
   /** Current locomotion blend info for debugging and tests. */
   debugState() {

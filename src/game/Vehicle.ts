@@ -1,104 +1,236 @@
 import * as THREE from 'three';
-import { VehicleState, VehicleParams, DEFAULT_VEHICLE_PARAMS, stepVehicle, speedKmh } from './VehiclePhysics';
+import { VehicleState, VehicleParams, stepVehicle, speedKmh, DEFAULT_VEHICLE_PARAMS } from './VehiclePhysics';
 import { collideCircle } from './World';
+import { VehicleRig, loadVehicleModel, DOOR_OPEN_ANGLE } from './VehicleModel';
+import { PaintId, RimId, TuningId, PAINTS, RIMS, TUNINGS } from './Garage';
 
 export interface VehicleDef {
-  id: string; name: string; className: string;
-  color: number; params: VehicleParams;
+  id: string;
+  name: string;
+  className: string;
+  params: VehicleParams;
 }
 
-export const VEHICLE_CATALOG: VehicleDef[] = [
-  { id: 'cityline-s', name: 'Cityline S', className: 'Sport', color: 0xdc2626, params: { ...DEFAULT_VEHICLE_PARAMS, maxSpeed: 62, accel: 17 } },
-  { id: 'cityline-gt', name: 'Cityline GT', className: 'Luxury Sedan', color: 0x111827, params: { ...DEFAULT_VEHICLE_PARAMS, maxSpeed: 58, accel: 13, grip: 0.9 } },
-  { id: 'cityline-x', name: 'Cityline X', className: 'SUV', color: 0x1d4ed8, params: { ...DEFAULT_VEHICLE_PARAMS, maxSpeed: 48, accel: 11, grip: 0.8 } },
-  { id: 'cityline-c', name: 'Cityline Classic', className: 'Classic', color: 0xb45309, params: { ...DEFAULT_VEHICLE_PARAMS, maxSpeed: 42, accel: 9, grip: 0.72 } },
-];
+/** Original concept car (CC-BY 4.0 model). Other classes need their own licensed models first. */
+export const CONCEPT_GT: VehicleDef = {
+  id: 'cityline-concept-gt',
+  name: 'Cityline Concept GT',
+  className: 'Performance GT (concept)',
+  params: { ...DEFAULT_VEHICLE_PARAMS, maxSpeed: 60, accel: 14, grip: 0.88, wheelBase: 2.7, maxSteerAngle: 0.5 },
+};
+export const VEHICLE_CATALOG: VehicleDef[] = [CONCEPT_GT];
+
+/** Applies a tuning preset to the base parameters. */
+export function tunedParams(base: VehicleParams, tuning: TuningId): VehicleParams {
+  const t = TUNINGS[tuning];
+  return {
+    ...base,
+    maxSpeed: base.maxSpeed * t.maxSpeedScale,
+    accel: base.accel * t.accelScale,
+    grip: Math.min(1, base.grip * t.gripScale),
+    maxSteerAngle: base.maxSteerAngle * t.steerScale,
+  };
+}
+
+const SUSPENSION_K = 120;
+const SUSPENSION_D = 18;
+const PITCH_PER_ACCEL = 0.0035;
+const ROLL_PER_LATACCEL = 0.0025;
+const PITCH_LIMIT = 0.05;
+const ROLL_LIMIT = 0.06;
+const BODY_CLEARANCE = 0.95;
+const SAMPLE_OFFSETS = [-1.9, 0, 1.9];
 
 export class Vehicle {
-  group = new THREE.Group();
-  state: VehicleState = { x: 6, z: 0, heading: Math.PI / 2, speed: 0, steer: 0 };
-  def: VehicleDef;
+  readonly group = new THREE.Group();   // world placement: position + heading
+  readonly chassis = new THREE.Group(); // pitch / roll (suspension) around axle height
+  readonly def: VehicleDef;
+  readonly rig: VehicleRig;
+  tuning: TuningId = 'sport';
+  paint: PaintId = 'carmine';
+  rims: RimId = 'chrome';
+  state: VehicleState = { x: 6, z: 0, heading: Math.PI / 2, speed: 0, steer: 0, lat: 0 };
+  stored = false;
   lightsOn = false;
   indicator: 'left' | 'right' | null = null;
-  private headL!: THREE.SpotLight; private headR!: THREE.SpotLight;
-  private brakeMat!: THREE.MeshStandardMaterial;
-  private indLMat!: THREE.MeshStandardMaterial; private indRMat!: THREE.MeshStandardMaterial;
-  private wheels: THREE.Mesh[] = [];
+  /** Door opening amount in [0,1]; driven by the flow controller. */
+  door = 0;
+  /** Last impact magnitude (m) against the world, for HUD and tests. */
+  lastImpact = 0;
+  impacts = 0;
+  yawRate = 0;
+
+  private readonly headL: THREE.SpotLight;
+  private readonly headR: THREE.SpotLight;
+  private pitch = 0; private pitchV = 0;
+  private roll = 0; private rollV = 0;
   private blinkT = 0;
 
-  constructor(scene: THREE.Scene, def: VehicleDef) {
+  constructor(scene: THREE.Scene, def: VehicleDef, rig: VehicleRig) {
     this.def = def;
-    const bodyMat = new THREE.MeshStandardMaterial({ color: def.color, roughness: 0.3, metalness: 0.5 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.15, metalness: 0.6 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.6, 4.4), bodyMat);
-    body.position.y = 0.65; body.castShadow = true;
-    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.55, 2.2), glassMat);
-    cabin.position.set(0, 1.2, -0.2); cabin.castShadow = true;
-    const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.28, 14);
-    const wheelMat = new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.9 });
-    const positions: [number, number][] = [[-0.95, 1.45], [0.95, 1.45], [-0.95, -1.45], [0.95, -1.45]];
-    for (const [x, z] of positions) {
-      const w = new THREE.Mesh(wheelGeo, wheelMat);
-      w.rotation.z = Math.PI / 2; w.position.set(x, 0.36, z); w.castShadow = true;
-      this.wheels.push(w); this.group.add(w);
-    }
-    // Headlights
-    const headMat = new THREE.MeshStandardMaterial({ color: 0xfff7cc, emissive: 0x000000, roughness: 0.2 });
-    for (const x of [-0.6, 0.6]) {
-      const h = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.16, 0.08), headMat);
-      h.position.set(x, 0.72, 2.21); this.group.add(h);
-    }
-    this.headL = new THREE.SpotLight(0xfff2c0, 0, 55, 0.5, 0.5, 1.2);
-    this.headR = new THREE.SpotLight(0xfff2c0, 0, 55, 0.5, 0.5, 1.2);
-    this.headL.position.set(-0.6, 0.8, 2.2); this.headR.position.set(0.6, 0.8, 2.2);
-    this.headL.target.position.set(-0.6, 0, 18); this.headR.target.position.set(0.6, 0, 18);
-    this.group.add(this.headL, this.headL.target, this.headR, this.headR.target);
-    // Brake lights
-    this.brakeMat = new THREE.MeshStandardMaterial({ color: 0x7f1d1d, emissive: 0x000000 });
-    for (const x of [-0.6, 0.6]) {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.16, 0.08), this.brakeMat);
-      b.position.set(x, 0.72, -2.21); this.group.add(b);
-    }
-    // Indicators
-    this.indLMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0x000000 });
-    this.indRMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, emissive: 0x000000 });
-    const il = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.14, 0.08), this.indLMat);
-    il.position.set(-0.95, 0.72, 2.21);
-    const ir = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.14, 0.08), this.indRMat);
-    ir.position.set(0.95, 0.72, 2.21);
-    this.group.add(il, ir);
-    this.group.add(body, cabin);
-    this.sync();
+    this.rig = rig;
+    // Chassis origin sits at axle height; the model's ground-level origin is offset down.
+    this.chassis.position.y = rig.wheelRadius;
+    rig.root.position.y -= rig.wheelRadius;
+    this.chassis.add(rig.root);
+    this.group.add(this.chassis);
     scene.add(this.group);
+
+    this.headL = new THREE.SpotLight(0xfff1c4, 0, 70, 0.42, 0.5, 1.4);
+    this.headR = new THREE.SpotLight(0xfff1c4, 0, 70, 0.42, 0.5, 1.4);
+    const [pl, pr] = rig.headlightPoints;
+    this.headL.position.copy(pl); this.headR.position.copy(pr);
+    const tL = new THREE.Object3D(); tL.position.set(pl.x, pl.y - 0.5, pl.z + 30);
+    const tR = new THREE.Object3D(); tR.position.set(pr.x, pr.y - 0.5, pr.z + 30);
+    // Spot lights are only in the scene while on: each light adds per-pixel cost to every lit material.
+    rig.root.add(tL, tR);
+    this.headL.target = tL; this.headR.target = tR;
+
+    this.applyPaint('carmine');
+    this.applyRims('chrome');
+    this.setLights(false);
+    this.sync();
   }
+
+  /** Creates a fully rigged vehicle from the CC-BY model. */
+  static async create(scene: THREE.Scene, def: VehicleDef = CONCEPT_GT): Promise<Vehicle> {
+    const rig = await loadVehicleModel();
+    return new Vehicle(scene, def, rig);
+  }
+
+  applyPaint(id: PaintId) {
+    this.paint = id;
+    for (const m of this.rig.materials.paint) m.color.setHex(PAINTS[id].color);
+  }
+
+  applyRims(id: RimId) {
+    this.rims = id;
+    const r = RIMS[id];
+    for (const m of this.rig.materials.rims) {
+      m.color.setHex(r.color); m.metalness = r.metalness; m.roughness = r.roughness;
+    }
+  }
+
+  setTuning(id: TuningId) { this.tuning = id; }
+
+  get params(): VehicleParams { return tunedParams(this.def.params, this.tuning); }
 
   setLights(on: boolean) {
     this.lightsOn = on;
-    const i = on ? 180 : 0;
-    this.headL.intensity = i; this.headR.intensity = i;
+    if (on) { this.rig.root.add(this.headL, this.headR); } else { this.rig.root.remove(this.headL, this.headR); }
+    this.headL.intensity = 140;
+    this.headR.intensity = 140;
+    for (const m of this.rig.materials.headlight) m.emissiveIntensity = on ? 2.5 : 0;
+    if (on) for (const m of this.rig.materials.headlight) m.emissive.setHex(0xfff1c4);
   }
 
+  /** Sets the driver door opening amount (0 closed .. 1 open). */
+  setDoor(t: number) {
+    this.door = THREE.MathUtils.clamp(t, 0, 1);
+    if (this.rig.doorPivot) {
+      // Forward = +Z; outward swing is -driverSide * angle (see VehicleModel).
+      this.rig.doorPivot.rotation.y = -this.rig.driverSide * DOOR_OPEN_ANGLE * this.door;
+    }
+  }
+
+  /** Tries to fit the car into the world: pushes it out of buildings and reports impacts. */
+  private resolveWorldCollisions(colliders: THREE.Box3[]) {
+    const h = this.state.heading;
+    const fx = Math.sin(h), fz = Math.cos(h);
+    let worst = 0;
+    for (const off of SAMPLE_OFFSETS) {
+      const p = new THREE.Vector3(this.state.x + fx * off, 0, this.state.z + fz * off);
+      const before = p.clone();
+      collideCircle(p, BODY_CLEARANCE, colliders);
+      const dx = p.x - before.x, dz = p.z - before.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 1e-4) {
+        this.state.x += dx; this.state.z += dz;
+        worst = Math.max(worst, d);
+      }
+    }
+    if (worst > 0) {
+      this.state.speed *= 0.5;
+      this.state.lat = (this.state.lat ?? 0) * 0.3;
+      this.lastImpact = worst;
+      this.impacts++;
+    }
+  }
+
+  /** One simulation step. Inputs: throttle -1..1 (reverse negative), brake, steer -1..1. */
   update(dt: number, throttle: number, brake: boolean, steer: number, colliders: THREE.Box3[]) {
-    this.state = stepVehicle(this.state, this.def.params, { throttle, brake, steer }, dt);
-    const p = new THREE.Vector3(this.state.x, 0, this.state.z);
-    collideCircle(p, 1.6, colliders);
-    this.state.x = p.x; this.state.z = p.z;
-    // brake light
-    const braking = brake && Math.abs(this.state.speed) > 0.5;
-    this.brakeMat.emissive.setHex(braking ? 0xff2222 : 0x000000);
-    // indicator blink
+    if (this.stored) return;
+    const prevSpeed = this.state.speed;
+    const prevHeading = this.state.heading;
+    this.state = stepVehicle(this.state, this.params, { throttle, brake, steer }, dt);
+    this.resolveWorldCollisions(colliders);
+
+    const h = Math.max(dt, 1e-4);
+    const longAccel = (this.state.speed - prevSpeed) / h;
+    this.yawRate = Math.atan2(Math.sin(this.state.heading - prevHeading), Math.cos(this.state.heading - prevHeading)) / h;
+    const latAccel = this.state.speed * this.yawRate;
+
+    // Damped springs for body pitch (dive on braking) and roll (lean into corners).
+    const targetPitch = THREE.MathUtils.clamp(-longAccel * PITCH_PER_ACCEL, -PITCH_LIMIT, PITCH_LIMIT);
+    const targetRoll = THREE.MathUtils.clamp(-latAccel * ROLL_PER_LATACCEL, -ROLL_LIMIT, ROLL_LIMIT);
+    this.pitchV += ((targetPitch - this.pitch) * SUSPENSION_K - this.pitchV * SUSPENSION_D) * dt;
+    this.pitch += this.pitchV * dt;
+    this.rollV += ((targetRoll - this.roll) * SUSPENSION_K - this.rollV * SUSPENSION_D) * dt;
+    this.roll += this.rollV * dt;
+    this.chassis.rotation.set(this.pitch, 0, this.roll);
+
+    // Wheels: spin with road speed, front wheels steer.
+    const spinStep = (this.state.speed / Math.max(this.rig.wheelRadius, 0.1)) * dt;
+    for (const s of this.rig.spinGroups) s.rotation[this.rig.spinAxis] += spinStep;
+    for (const p of this.rig.steerPivots) p.rotation.y = this.state.steer;
+
+    // Lights: brake lamps on braking or reversing; indicators blink.
+    const braking = (brake && Math.abs(this.state.speed) > 0.5) || throttle < 0 && this.state.speed <= 0.5;
+    for (const m of [...this.rig.materials.brakeLeft, ...this.rig.materials.brakeRight]) {
+      m.emissive.setHex(0xff2020);
+      m.emissiveIntensity = braking ? 3 : 0.15;
+    }
     this.blinkT += dt;
-    const on = Math.floor(this.blinkT * 2) % 2 === 0;
-    this.indLMat.emissive.setHex(this.indicator === 'left' && on ? 0xffaa00 : 0x000000);
-    this.indRMat.emissive.setHex(this.indicator === 'right' && on ? 0xffaa00 : 0x000000);
-    // wheel spin + front steer visual
-    for (const w of this.wheels) w.rotation.x += (this.state.speed / 0.36) * dt;
+    const on = Math.floor(this.blinkT * 2.4) % 2 === 0;
+    const left = this.indicator === 'left' && on;
+    const right = this.indicator === 'right' && on;
+    for (const m of this.rig.materials.signalLeft) { m.emissive.setHex(0xffa000); m.emissiveIntensity = left ? 3 : 0; }
+    for (const m of this.rig.materials.signalRight) { m.emissive.setHex(0xffa000); m.emissiveIntensity = right ? 3 : 0; }
+
     this.sync();
   }
 
+  /** Places the group in the world from the physics state. */
   sync() {
     this.group.position.set(this.state.x, 0, this.state.z);
     this.group.rotation.y = this.state.heading;
+    this.group.visible = !this.stored;
+  }
+
+  /** Driver eye point in world space (for the interior camera). */
+  eyeWorld(): THREE.Vector3 {
+    this.group.updateMatrixWorld(true);
+    return this.rig.root.localToWorld(this.rig.eyePoint.clone());
+  }
+
+  /** Driver seat (pelvis) point in world space. */
+  seatWorld(): THREE.Vector3 {
+    this.group.updateMatrixWorld(true);
+    return this.rig.root.localToWorld(this.rig.seatPoint.clone());
+  }
+
+  /** Ground point beside the driver door, in world space. */
+  doorApproachWorld(): THREE.Vector3 {
+    this.group.updateMatrixWorld(true);
+    const p = this.rig.root.localToWorld(this.rig.doorApproach.clone());
+    p.y = 0; // walking surface
+    return p;
+  }
+
+  /** Point inside the door opening (hip height), in world space. */
+  doorOpeningWorld(): THREE.Vector3 {
+    this.group.updateMatrixWorld(true);
+    return this.rig.root.localToWorld(this.rig.doorOpening.clone());
   }
 
   get kmh() { return speedKmh(this.state.speed); }

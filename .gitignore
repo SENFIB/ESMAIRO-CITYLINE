@@ -5,3 +5,6 @@ dist/
 .env
 release/
 build/*.log
+
+# Fetched by scripts/fetch-assets.mjs (pinned + SHA-256 verified), not stored in Git
+public/assets/models/CarConcept.glb

@@ -24,6 +24,8 @@ jobs:
           cache: npm
       - name: Install
         run: npm ci
+      - name: Fetch pinned model assets (SHA-256 verified)
+        run: npm run assets
       - name: Unit tests
         run: npm test
       - name: Typecheck + build web
@@ -50,6 +52,8 @@ jobs:
           cache: npm
       - name: Install (downloads Electron runtime)
         run: npm ci
+      - name: Fetch pinned model assets (SHA-256 verified)
+        run: npm run assets
       - name: Unit tests
         run: npm test
       - name: Build web bundle for desktop

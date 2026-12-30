@@ -1,0 +1,69 @@
+# ESMAIRO: CITYLINE — Development checkpoint
+
+Purpose: a persistent record so work can resume without repeating finished tasks.
+Update this file at every milestone. Never mark an item done without a test or a browser check.
+
+## Repository state
+
+- Main commit: `1529069` (PR #4 merged; Xbot humanoid and base game).
+- Development branch: `arena/a8efb44b-esmairo-cityline` (HEAD `1529069`, no new commits yet).
+- Uncommitted working-tree changes (preserved, not reset): vehicle system, camera fixes, seated IK, garage, save/load, new tests.
+- Push to `main` is blocked by the session lock. Do not bypass it.
+
+## Verified (automated)
+
+- Unit tests: 52 passing (`npm test`).
+  - Camera: ground clearance, pitch range, car centre stays in frame across headings, wall collision without jitter, frame-rate-independent yaw follow.
+  - Vehicle flow: enter/exit timeline, refusal while moving, door target.
+  - Vehicle physics: reverse, grip/slide, tuning, braking.
+  - Two-bone IK: reach, pole direction, clamping, weight 0.
+- Typecheck: clean.
+- Web production build: succeeds.
+
+## Verified (browser, SwiftShader headless, quality Low — not GPU performance)
+
+- Enter (F), seat-in, drive, steer, brake, reverse, exit, back to foot: state machine completes; no page errors.
+- Third-person chase: car fully visible while stationary, straight, turning, reversing.
+- Cockpit view (V): steering wheel, dashboard, seats, hands on the wheel rim.
+- Close inspection view (V): exterior of the car, camera outside the body.
+- Screenshots exist in `/home/user/pwtest/` (not in the repo). Pending review: `s-3-moving`, `s-4-turn`, `s-5-after-exit`, `s-6-walk`.
+
+## Update (latest session)
+
+- Git LFS: NOT available. `apt` has no `git-lfs` package; the release binary host (objects.githubusercontent.com) and the Go proxy are blocked in this sandbox. Decision: `CarConcept.glb` is NOT committed to Git. `scripts/fetch-assets.mjs` downloads it from upstream (KhronosGroup/glTF-Sample-Assets @ 6927e3f) and verifies SHA-256 `c272098089d78c5cd9fd9f24ff50ee8acf8d932c55f2d55fc10adb6c8998966b` and size 11778688 before any build/test. Wired into `npm test`, `build`, `dev`, desktop scripts and both CI jobs. The download branch is NOT exercised in this sandbox (raw.githubusercontent.com is blocked here); the verify branch is exercised.
+- Seated pose measured in browser (car space, m): hips (0, 0.52, 0.45) = seat target; feet (0.11, 0.36, 1.30) and (-0.08, 0.36, 1.29) = pedal targets; hands (±0.19, 0.86, 0.70) = rim targets; knees at z 0.87. The IK reaches its targets. It has NOT been checked against the model's own pedal meshes.
+- Exterior inspect view (V twice, `s-7-inspect-seated.png`): the glass is nearly opaque, so the driver is only a faint shape. Glass material still needs work.
+- Screenshots `s-3` (moving chase, whole car visible) and `s-5` (after exit, character standing and visible) reviewed: OK.
+- The CarConcept model shows a Khronos logo on its body. It is part of the asset; keep attribution and check the logo terms before release.
+
+## Known issues (open)
+
+1. Seated legs and hips are not visually confirmed. The seat-to-pedal distance is near the leg reach (~0.87 m).
+2. Driver is hard to see from the exterior chase camera because the glass is dark. Needs a material or camera fix, not hiding.
+3. No dedicated entry/exit or door animation clips. Entry uses a path plus a blend, documented as procedural.
+4. Git LFS unavailable here (see Update). Model is fetched at build time, not stored in Git.
+5. Windows build and CI have not been run against the latest working tree.
+6. Debug hooks `window.__game` and `window.__THREE__` live in `src/main.ts` and must be removed or gated before release.
+7. npm audit reports 6 vulnerabilities (3 critical); not triaged.
+8. Vehicle variety, city expansion, NPCs, traffic, smartphone, missions, audio, weather, downloads and UI are not started.
+
+## Licensing
+
+- `Xbot.glb`: three.js examples (Mixamo-derived). Terms still to be verified against Mixamo's terms before release.
+- `CarConcept.glb`: Khronos glTF-Sample-Assets, CC-BY 4.0, Darmstadt Graphics Group GmbH 2024. Attribution text in `docs/LICENSE-CarConcept.md`. Must be added to `docs/ASSETS.md`.
+- Rejected: `ferrari.glb` (manufacturer model, unclear license).
+
+## Next tasks (in order)
+
+1. Review screenshots `s-3` to `s-6`. Fix leg/hip placement and exterior visibility of the driver. Repeat the browser run.
+2. Install Git LFS if the environment allows it. Add `.gitattributes` for `*.glb`, migrate `CarConcept.glb`, verify the LFS object, and verify that CI checks it out.
+3. Update `docs/ASSETS.md` with source, license and attribution for every model.
+4. Run `npm test`, `npm run typecheck`, the Web build and the Windows build. Launch the Windows build and load the vehicle and character.
+5. Review the full diff, remove debug hooks, and commit the vehicle milestone to `arena/a8efb44b-esmairo-cityline`. Push only to that branch.
+6. Then continue the roadmap: city expansion, pedestrians, traffic, smartphone, missions, audio, downloads, UI.
+
+## How to run
+
+- `npm install`
+- `npm run dev` for development, or `npm run build && npm run preview -- --host 0.0.0.0 --port 4173`.
+- Controls: click the canvas to capture the mouse. W A S D drive or move, Shift run, Space jump or brake, C crouch, F enter or exit, V cycle camera (chase, cockpit, inspect), G garage, L lights, Q/X indicators, Esc pause.

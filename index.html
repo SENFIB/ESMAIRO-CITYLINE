@@ -27,6 +27,8 @@
   #settings select,#settings input{width:100%;margin-top:2px}
   button{pointer-events:auto;cursor:pointer}
   #toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:30;background:#111827;border:1px solid #374151;padding:10px 16px;border-radius:10px;font-size:13px;display:none}
+  .opt{padding:6px 10px;border-radius:8px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;font-size:12px;cursor:pointer;text-align:right}
+  .opt.active{border-color:#38bdf8;background:#1e3a5f}
 </style>
 </head>
 <body>
@@ -43,7 +45,8 @@
     <b>کلیک</b> کنترل ماوس را فعال می‌کند &nbsp; <b>ماوس</b> چرخش دوربین (بدون نگه‌داشتن دکمه)<br/>
     <b>W A S D</b> حرکت / رانندگی &nbsp; <b>Shift</b> دویدن &nbsp; <b>C</b> خم شدن<br/>
     <b>Space</b> پرش / ترمز دستی &nbsp; <b>F</b> سوار و پیاده شدن<br/>
-    <b>Q / X</b> راهنما (در ماشین) &nbsp; <b>L</b> چراغ &nbsp; <b>R</b> باران &nbsp; <b>T</b> ساعت &nbsp; <b>Tab</b> گوشی<br/>
+    <b>Q / X</b> راهنما (در ماشین) &nbsp; <b>L</b> چراغ &nbsp; <b>V</b> نمای داخلی<br/>
+    <b>G</b> گاراژ &nbsp; <b>R</b> باران &nbsp; <b>T</b> ساعت &nbsp; <b>Tab</b> گوشی (نمایشی)<br/>
     <b>Esc</b> مکث و آزادسازی ماوس
   </div>
   <div style="display:flex;gap:10px;align-items:flex-start">
@@ -61,8 +64,23 @@
   <div class="panel" style="text-align:center;min-width:300px;padding:22px">
     <h2 style="margin:0 0 6px">ESMAIRO: CITYLINE</h2>
     <p id="pause-hint" style="opacity:.8;margin:0 0 16px">بازی مکث شد</p>
+    <button id="pause-save" style="width:100%;padding:10px;border-radius:10px;border:0;background:#334155;color:#fff;font-size:15px;margin-top:8px">ذخیره بازی</button>
     <button id="pause-resume" style="width:100%;padding:10px;border-radius:10px;border:0;background:#2563eb;color:#fff;font-size:15px">ادامه بازی</button>
     <p style="font-size:11px;opacity:.6;margin:12px 0 0;line-height:1.6">با Esc مکث می‌شود. تنظیمات حساسیت ماوس و معکوس‌سازی محور Y در پنل تنظیمات پایین‌سمت چپ است.</p>
+  </div>
+</div>
+<div id="garage" style="position:fixed;inset:0;z-index:45;display:none;align-items:center;justify-content:center;background:rgba(5,8,14,.7);backdrop-filter:blur(3px)">
+  <div class="panel" style="min-width:340px;max-width:460px;padding:20px;direction:rtl">
+    <h2 style="margin:0 0 6px">گاراژ</h2>
+    <p id="g-status" style="font-size:12px;opacity:.85;margin:0 0 12px"></p>
+    <div style="font-size:12px;opacity:.7;margin-bottom:4px">رنگ بدنه</div>
+    <div id="g-paints" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px"></div>
+    <div style="font-size:12px;opacity:.7;margin-bottom:4px">رینگ</div>
+    <div id="g-rims" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px"></div>
+    <div style="font-size:12px;opacity:.7;margin-bottom:4px">تیونینگ</div>
+    <div id="g-tuning" style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px"></div>
+    <div id="g-actions" style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px"></div>
+    <button id="g-close" style="width:100%;padding:10px;border-radius:10px;border:0;background:#334155;color:#fff">بستن (G)</button>
   </div>
 </div>
 <div id="phone">

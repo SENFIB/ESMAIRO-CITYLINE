@@ -8,13 +8,18 @@ export interface CameraProfile {
   shoulder: number; // lateral over-the-shoulder offset (right side)
   fov: number;
   pullIn: number;   // how fast the camera moves toward the player on obstruction (1/s)
+  minPitch?: number; // rad: lowest look-down angle for this profile (default -0.25)
+  maxPitch?: number; // rad: highest look-up angle for this profile (default 1.2)
   pushOut: number;  // how fast it returns to full distance (1/s)
 }
+
+/** Lowest allowed camera height above the ground plane (m). */
+export const MIN_CAMERA_Y = 0.4;
 
 export const CAMERA_PROFILES: Record<CameraMode, CameraProfile> = {
   walk: { distance: 4.2, height: 1.55, shoulder: 0.55, fov: 58, pullIn: 30, pushOut: 3.5 },
   run: { distance: 5.2, height: 1.6, shoulder: 0.6, fov: 64, pullIn: 30, pushOut: 3 },
-  drive: { distance: 8.5, height: 1.3, shoulder: 0, fov: 62, pullIn: 25, pushOut: 2.5 },
+  drive: { distance: 6.5, height: 1.5, shoulder: 0, fov: 62, pullIn: 25, pushOut: 2.5, minPitch: 0.06, maxPitch: 0.6 },
 };
 
 export interface CameraSettings {
@@ -63,6 +68,8 @@ export class CameraRig {
   currentFov = 58;
   /** Last computed obstruction: true when the camera was pulled in by a wall. */
   obstructed = false;
+  /** Pitch actually used after the ground-clearance rule (rad). */
+  lastPitchUsed = 0;
 
   private readonly pivot = new THREE.Vector3();
   private readonly desired = new THREE.Vector3();
@@ -100,32 +107,41 @@ export class CameraRig {
       feet.z + rz * prof.shoulder,
     );
 
-    const cosP = Math.cos(this.pitch), sinP = Math.sin(this.pitch);
-    const dirX = Math.sin(this.yaw) * cosP;
-    const dirY = sinP;
-    const dirZ = Math.cos(this.yaw) * cosP;
-
     // Smoothly move toward the profile distance first, then apply obstruction.
     const wantDist = prof.distance;
     const rate = wantDist > this.currentDistance ? prof.pushOut : prof.pullIn;
     this.currentDistance += (wantDist - this.currentDistance) * (1 - Math.exp(-rate * dt));
 
+    // Ground clearance: the camera must never drop below MIN_CAMERA_Y. A road is a single-sided plane,
+    // so a camera under it sees the road disappear. Raise the pitch just enough to keep the camera above it.
+    // Per-profile pitch range: the vehicle chase never looks up from ground level or down into the road.
+    const pitch = THREE.MathUtils.clamp(this.pitch, prof.minPitch ?? -0.25, prof.maxPitch ?? 1.2);
+    let sinP = Math.sin(pitch);
+    const minSin = (MIN_CAMERA_Y - this.pivot.y) / Math.max(this.currentDistance, 1e-3);
+    if (sinP < minSin) sinP = Math.min(minSin, 0.999);
+    const cosP = Math.sqrt(1 - sinP * sinP);
+    const dirX = Math.sin(this.yaw) * cosP;
+    const dirY = sinP;
+    const dirZ = Math.cos(this.yaw) * cosP;
+    this.lastPitchUsed = Math.asin(sinP);
+
+    // Obstruction is tested against the full wanted distance, not the smoothed one. Testing the smoothed
+    // distance made the camera oscillate between "blocked" and "clear" every frame (visible jitter).
+    // The smoothed distance itself is never overwritten, so the camera eases back out once the wall is gone.
     let dist = this.currentDistance;
     this.obstructed = false;
     this.hitA.copy(this.pivot);
-    this.hitB.set(this.pivot.x + dirX * dist, this.pivot.y + dirY * dist, this.pivot.z + dirZ * dist);
+    this.hitB.set(this.pivot.x + dirX * wantDist, this.pivot.y + dirY * wantDist, this.pivot.z + dirZ * wantDist);
     let nearest = Infinity;
     for (const box of colliders) {
       const t = segmentAABBHit(this.hitA, this.hitB, box);
       if (t !== null && t < nearest) nearest = t;
     }
     if (nearest !== Infinity) {
-      const blocked = Math.max(MIN_DISTANCE, nearest * dist - WALL_MARGIN);
-      if (blocked < dist) {
+      const limit = Math.max(MIN_DISTANCE, nearest * wantDist - WALL_MARGIN);
+      if (limit < dist) {
         this.obstructed = true;
-        dist = blocked;
-        // Snap in quickly so the camera never sits inside a wall for long.
-        this.currentDistance = dist;
+        dist = limit;
       }
     }
 
@@ -140,4 +156,19 @@ export class CameraRig {
       camera.updateProjectionMatrix();
     }
   }
+}
+
+/** Yaw that puts the camera directly behind a vehicle whose forward is `heading` (forward = (sin h, cos h)). */
+export function chaseTargetYaw(heading: number): number {
+  return heading + Math.PI;
+}
+
+/**
+ * Eases `current` toward `target` along the shortest arc. Frame-rate independent: the step depends only on `dt`.
+ * `mouseActive` freezes the follow so the player's mouse look is never fought.
+ */
+export function easeYawToward(current: number, target: number, dt: number, rate: number, mouseActive: boolean): number {
+  if (mouseActive) return current;
+  const diff = Math.atan2(Math.sin(target - current), Math.cos(target - current));
+  return current + diff * (1 - Math.exp(-rate * dt));
 }
