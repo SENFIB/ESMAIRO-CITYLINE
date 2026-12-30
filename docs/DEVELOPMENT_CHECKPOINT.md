@@ -43,6 +43,12 @@ Update this file at every milestone. Never mark an item done without a test or a
 - Seated bones re-measured after a complete entry (`driving` reached): hips (0,0.52,0.45), feet (0.11,0.36,1.30)/(-0.08,0.36,1.29), hands (±0.19,0.86,0.70). Earlier measurements were taken mid-entry and are invalid.
 - Still open: the driver is not visible through the glass from the exterior chase view (only a faint shape). Needs camera angle or interior-light work, not hiding.
 
+## Update (debug cleanup)
+
+- `window.__game` / `window.__THREE__` are now compiled out of normal builds. They exist only when built with `VITE_TEST_HOOKS=1` (verified: normal build has 0 references, test build has 1). `src/vite-env.d.ts` provides the `import.meta.env` typing.
+- Browser harness scripts in `/home/user/pwtest/` (outside the repo) need a `VITE_TEST_HOOKS=1` build to run.
+- Not yet done: enter/exit regression tests, exterior driver visibility, city, NPCs, traffic.
+
 ## Known issues (open)
 
 1. Seated legs and hips are not visually confirmed. The seat-to-pedal distance is near the leg reach (~0.87 m).

@@ -30,8 +30,11 @@ async function start() {
   let game: Game;
   try {
     game = new Game(app);
-    (window as unknown as { __game?: Game; __THREE__?: typeof THREE }).__game = game; // debug hook for browser tests
-    (window as unknown as { __THREE__?: typeof THREE }).__THREE__ = THREE;
+    // Browser test harness access. Compiled out unless built with VITE_TEST_HOOKS=1.
+    if (import.meta.env.VITE_TEST_HOOKS === '1') {
+      (window as unknown as { __game?: Game; __THREE__?: typeof THREE }).__game = game;
+      (window as unknown as { __THREE__?: typeof THREE }).__THREE__ = THREE;
+    }
   } catch (err) {
     console.error(err);
     showFatal('ساخت صحنه‌ی سه‌بعدی ناموفق بود', 'جزئیات در کنسول مرورگر ثبت شده است.');
