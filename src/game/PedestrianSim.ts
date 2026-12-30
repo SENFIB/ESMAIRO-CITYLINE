@@ -11,6 +11,7 @@ export interface VehicleSnapshot { x: number; z: number; heading: number; speed:
 export const SIDEWALK_OFFSET = 8;
 const CLEARANCE = 0.4;      // body radius used when testing walkable geometry
 const SAMPLE_STEP = 1.0;    // metres between collision samples along an edge
+export const SUBDIV_STEP = 5; // target spacing of pedestrian graph nodes (metres)
 export const MAX_AGENTS = 60;
 export const DESPAWN_RADIUS = 110;
 export const SPAWN_MIN = 25;
@@ -83,7 +84,43 @@ export function buildSidewalkGraph(roadLines: number[], half: number, boxes: Foo
       if (b) link(a, b, isRoadBetween(z, nz, roadLines));
     }
   }
-  return nodes;
+  return subdivide(nodes, SUBDIV_STEP, roadLines);
+}
+
+/**
+ * Splits every walkable edge into segments of about `step` metres, so pedestrians have nodes along
+ * the whole sidewalk (not only at lane intersections). Sub-segments inherit the parent's crossing flag.
+ */
+export function subdivide(base: GraphNode[], step: number, roadLines: number[]): GraphNode[] {
+  const out: GraphNode[] = base.map((n) => ({ x: n.x, z: n.z, edges: [] }));
+  const link = (a: number, b: number, crossing: boolean) => {
+    out[a].edges.push({ to: b, crossing });
+    out[b].edges.push({ to: a, crossing });
+  };
+  base.forEach((a, i) => {
+    for (const e of a.edges) {
+      if (e.to < i) continue; // each undirected edge once
+      const b = base[e.to];
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      const k = Math.max(1, Math.round(len / step));
+      let prev = i;
+      // A sub-segment is a crosswalk only if it straddles a road centre line.
+      const at = (t: number) => ({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
+      for (let s = 1; s <= k; s++) {
+        const p0 = at((s - 1) / k), p1 = at(s / k);
+        const crossing = e.crossing && isRoadBetween(p0.x, p1.x, roadLines) || e.crossing && isRoadBetween(p0.z, p1.z, roadLines);
+        if (s < k) {
+          out.push({ x: p1.x, z: p1.z, edges: [] });
+          const idx = out.length - 1;
+          link(prev, idx, crossing);
+          prev = idx;
+        } else {
+          link(prev, e.to, crossing);
+        }
+      }
+    }
+  });
+  return out;
 }
 
 /** True when the two lanes straddle a road centre line (the segment crosses the road). */

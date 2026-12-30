@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { BLOCKS, districtAtWorld, planBlock, District } from '../src/game/CityPlan';
-import { buildSidewalkGraph, PedestrianSim, SPAWN_MIN, SPAWN_MAX, DESPAWN_RADIUS, Footprint, SIDEWALK_OFFSET } from '../src/game/PedestrianSim';
+import { buildSidewalkGraph, PedestrianSim, SPAWN_MIN, SPAWN_MAX, DESPAWN_RADIUS, Footprint, SIDEWALK_OFFSET, SUBDIV_STEP } from '../src/game/PedestrianSim';
 
 const BLOCK = 46, ROAD = 14, PITCH = BLOCK + ROAD, HALF = (BLOCKS * PITCH) / 2;
 const roadLines = Array.from({ length: BLOCKS + 1 }, (_, k) => -HALF + k * PITCH);
@@ -25,7 +25,7 @@ const insideBuilding = (x: number, z: number, pad = 0.3) =>
 describe('sidewalk graph', () => {
   it('has nodes, and the largest connected component covers most of them', () => {
     const nodes = graph();
-    expect(nodes.length).toBe(100); // 10 lanes per axis (two per road line, outer lanes dropped)
+    expect(nodes.length).toBeGreaterThan(800); // subdivided sidewalk lanes, not just intersections
     const seen = new Set<number>([0]);
     const stack = [0];
     while (stack.length) {
@@ -36,10 +36,22 @@ describe('sidewalk graph', () => {
   });
 
   it('never routes an edge through a building', () => {
-    for (const n of graph()) for (const e of n.edges) {
-      const t = graph()[e.to];
+    const nodes = graph();
+    for (const n of nodes) for (const e of n.edges) {
+      const t = nodes[e.to];
       expect(insideBuilding((n.x + t.x) / 2, (n.z + t.z) / 2, 0.2)).toBe(false);
     }
+  });
+
+  it('has node spacing close to the target and symmetric edges', () => {
+    const nodes = graph();
+    let maxLen = 0;
+    for (let i = 0; i < nodes.length; i++) for (const e of nodes[i].edges) {
+      const t = nodes[e.to];
+      maxLen = Math.max(maxLen, Math.hypot(t.x - nodes[i].x, t.z - nodes[i].z));
+      expect(t.edges.some((b) => b.to === i)).toBe(true);
+    }
+    expect(maxLen).toBeLessThan(SUBDIV_STEP * 1.5);
   });
 
   it('marks crosswalks only where an edge crosses a road line', () => {
@@ -58,8 +70,9 @@ describe('sidewalk graph', () => {
 
   it('keeps every node on a sidewalk (out of the road strips)', () => {
     for (const n of graph()) {
-      expect(districtAt(n.x, n.z)).not.toBeNull();
-      expect(Math.abs(n.x - Math.round((n.x + HALF) / PITCH) * PITCH + HALF) - PITCH / 2).toBeLessThan(1);
+      if (districtAt(n.x, n.z) !== null) continue; // sidewalk or block edge
+      // Road-strip nodes are only allowed on a crosswalk.
+      expect(n.edges.some((e) => e.crossing)).toBe(true);
     }
     expect(SIDEWALK_OFFSET).toBeGreaterThan(7); // lanes sit inside the block edge, not on the asphalt
   });

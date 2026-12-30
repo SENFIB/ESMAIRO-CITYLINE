@@ -67,6 +67,14 @@ Update this file at every milestone. Never mark an item done without a test or a
 - Browser: no console errors, 3 agents spawned in ~3 s at SwiftShader frame rate; NO pedestrian is visible in `ped-2.png`. NPC visuals are NOT visually verified. Next: check spawn rate at real frame times, put the camera near a populated sidewalk, verify the walk/idle clips on the visuals.
 - Not yet: traffic, NPC appearance variety beyond tint, daily routines beyond random pauses.
 
+## Update (pedestrian graph density, still partial)
+
+- Sidewalk graph was too sparse (100 nodes, 12 in the 25-60 m spawn ring): spawns succeeded 8 of 400 attempts. Fixed by subdividing every walkable edge to about 5 m (`SUBDIV_STEP`), with per-sub-segment crosswalk flags (`subdivide()`).
+- Tests: 11 pedestrian tests, 72 total passing. Typecheck and normal build clean.
+- Browser (SwiftShader, about 2 fps): downtown and sidewalk spots reached 8 agents with visible Xbot visuals; residential reached only 3 in the wait window. Screenshots show pedestrians only as tiny distant figures. Close-up visual verification of NPC walk/idle clips is still NOT done.
+- Test-hook harness scripts in `/home/user/pwtest/` (ped-check2/3.mjs, ped-debug.mjs) require a `VITE_TEST_HOOKS=1` build.
+- Next: close-up camera on a populated sidewalk, verify walk/idle blend and foot contact; check residential spawn rate; measure NPC cost at real frame rate on Web and Windows.
+
 ## Known issues (open)
 
 1. Seated legs and hips are not visually confirmed. The seat-to-pedal distance is near the leg reach (~0.87 m).
