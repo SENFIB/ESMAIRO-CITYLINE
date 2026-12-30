@@ -158,10 +158,16 @@ export class PedestrianSim {
     this.maxAgents = opts.maxAgents ?? MAX_AGENTS;
   }
 
-  /** Spawns one agent on a random node inside the spawn ring, respecting district density. */
+  /**
+   * Spawns one agent. A candidate point is sampled uniformly in the spawn ring around the player
+   * and snapped to the nearest graph node (grid index), so no attempts are wasted on far nodes.
+   */
   trySpawn(player: Vec2): Agent | null {
     if (this.agents.length >= this.maxAgents || this.nodes.length === 0) return null;
-    const i = Math.floor(this.rng() * this.nodes.length);
+    const ang = this.rng() * Math.PI * 2;
+    const rad = SPAWN_MIN + this.rng() * (SPAWN_MAX - SPAWN_MIN);
+    const i = this.nearestNode(player.x + Math.cos(ang) * rad, player.z + Math.sin(ang) * rad);
+    if (i < 0) return null;
     const n = this.nodes[i];
     const d = Math.hypot(n.x - player.x, n.z - player.z);
     if (d < SPAWN_MIN || d > SPAWN_MAX || n.edges.length === 0) return null;
@@ -176,6 +182,43 @@ export class PedestrianSim {
     };
     this.agents.push(a);
     return a;
+  }
+
+  /** Nearest graph node to a point, via a uniform grid built once (cell size = SUBDIV_STEP * 4). */
+  private nearestNode(x: number, z: number): number {
+    if (!this.grid) this.buildGrid();
+    const { cell, map, minX, minZ, cols, rows } = this.grid!;
+    const cx = Math.min(cols - 1, Math.max(0, Math.floor((x - minX) / cell)));
+    const cz = Math.min(rows - 1, Math.max(0, Math.floor((z - minZ) / cell)));
+    let best = -1, bestD = Infinity;
+    for (let r = 0; r <= 2; r++) {
+      for (let gz = cz - r; gz <= cz + r; gz++) for (let gx = cx - r; gx <= cx + r; gx++) {
+        if (gx < 0 || gz < 0 || gx >= cols || gz >= rows) continue;
+        for (const idx of map.get(gx + gz * cols) ?? []) {
+          const n = this.nodes[idx];
+          const d = (n.x - x) ** 2 + (n.z - z) ** 2;
+          if (d < bestD) { bestD = d; best = idx; }
+        }
+      }
+      if (best >= 0 && bestD <= (r * cell) ** 2) break;
+    }
+    return best;
+  }
+
+  private grid: { cell: number; minX: number; minZ: number; cols: number; rows: number; map: Map<number, number[]> } | null = null;
+
+  private buildGrid() {
+    const cell = SUBDIV_STEP * 4;
+    let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+    for (const n of this.nodes) { minX = Math.min(minX, n.x); minZ = Math.min(minZ, n.z); maxX = Math.max(maxX, n.x); maxZ = Math.max(maxZ, n.z); }
+    const cols = Math.floor((maxX - minX) / cell) + 1, rows = Math.floor((maxZ - minZ) / cell) + 1;
+    const map = new Map<number, number[]>();
+    this.nodes.forEach((n, i) => {
+      const k = Math.floor((n.x - minX) / cell) + Math.floor((n.z - minZ) / cell) * cols;
+      const list = map.get(k);
+      if (list) list.push(i); else map.set(k, [i]);
+    });
+    this.grid = { cell, minX, minZ, cols, rows, map };
   }
 
   /** Removes agents too far from the player. */

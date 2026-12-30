@@ -75,6 +75,15 @@ Update this file at every milestone. Never mark an item done without a test or a
 - Test-hook harness scripts in `/home/user/pwtest/` (ped-check2/3.mjs, ped-debug.mjs) require a `VITE_TEST_HOOKS=1` build.
 - Next: close-up camera on a populated sidewalk, verify walk/idle blend and foot contact; check residential spawn rate; measure NPC cost at real frame rate on Web and Windows.
 
+## Update (pedestrian validation, residential population)
+
+- Root cause of low residential population: `trySpawn` picked a uniform random node from the whole city, so only about 5% of attempts landed in the 25-60 m spawn ring. Fixed: candidates are sampled in the ring and snapped to the nearest node through a spatial grid (`nearestNode`).
+- Graph support check (node test, no browser): residential has 324 graph nodes, ring-fill in isolation reaches about 54 agents. The graph supports the population; the earlier 3-agent result was spawn timing at about 2 fps in SwiftShader.
+- Live count (resumed game, residential-ring player at (-120,-120), 8 samples over 64 s): 1, 2, 4, 4, 4, 7, 7, 9 agents. No errors.
+- Close-range check (`ped-close-1.png`): one walking NPC at 3.5 m, state walk, walk weight 1. The player's own body fills the foreground because the camera sits too close to the player, so the walk cycle and foot contact are NOT verified. Needs a camera framing fix and a frame-rate-independent check.
+- Performance: NOT measured on Web or Windows. The SwiftShader frame rate (about 2 fps) is not a valid benchmark.
+- CI: check `3aedc07` and `1e4dfea` runs (see git log).
+
 ## Known issues (open)
 
 1. Seated legs and hips are not visually confirmed. The seat-to-pedal distance is near the leg reach (~0.87 m).
