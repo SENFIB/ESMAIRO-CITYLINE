@@ -1,5 +1,17 @@
 import * as THREE from 'three';
 import { collideCircle } from './World';
+import { CharacterAsset } from './CharacterModel';
+
+type AnimState = 'idle' | 'walk' | 'run' | 'sneak';
+
+/** Maps logical states to clip names inside Xbot.glb. */
+const CLIP_FOR: Record<AnimState, string> = { idle: 'idle', walk: 'walk', run: 'run', sneak: 'sneak_pose' };
+const BASE_SPEED = { walk: 2.4, run: 6.2, sneak: 1.6 };
+const WALK_SPEED = 4.2;
+const SPRINT_SPEED = 9;
+const CROUCH_SPEED = 2;
+const CROSSFADE = 0.22;
+const TURN_RATE = 12; // rad/s damping for body yaw
 
 export class Player {
   group = new THREE.Group();
@@ -8,60 +20,138 @@ export class Player {
   grounded = true;
   heading = Math.PI;
   speed = 0;
+  /** Current animation state (for tests and HUD). */
+  animState: AnimState | 'air' | 'landing' = 'idle';
+  ready = false;
+
+  private mixer: THREE.AnimationMixer | null = null;
+  private actions = new Map<AnimState, THREE.AnimationAction>();
+  private current: AnimState | null = null;
+  private landingTimer = 0;
+  private wasGrounded = true;
+  private crouchAmount = 0;
+  private modelRoot: THREE.Object3D | null = null;
 
   constructor(scene: THREE.Scene) {
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.7 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xf2c9a0, roughness: 0.8 });
-    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.9 });
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.7, 0.32), bodyMat);
-    torso.position.y = 1.15; torso.castShadow = true;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.21, 16, 12), skinMat);
-    head.position.y = 1.72; head.castShadow = true;
-    const legL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.8, 0.22), pantsMat);
-    legL.position.set(-0.14, 0.4, 0); legL.castShadow = true;
-    const legR = legL.clone(); legR.position.x = 0.14;
-    const armL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.6, 0.16), bodyMat);
-    armL.position.set(-0.36, 1.15, 0);
-    const armR = armL.clone(); armR.position.x = 0.36;
-    this.group.add(torso, head, legL, legR, armL, armR);
-    this.group.userData = { legL, legR, armL, armR };
     scene.add(this.group);
   }
 
+  /** Attaches the loaded humanoid and builds the locomotion animation set. */
+  attach(asset: CharacterAsset) {
+    this.group.add(asset.root);
+    this.mixer = new THREE.AnimationMixer(asset.root);
+    for (const state of Object.keys(CLIP_FOR) as AnimState[]) {
+      const clip = asset.clips.get(CLIP_FOR[state]);
+      if (!clip) throw new Error(`Character clip missing: ${CLIP_FOR[state]}`);
+      const action = this.mixer.clipAction(clip);
+      action.setLoop(THREE.LoopRepeat, Infinity);
+      this.actions.set(state, action);
+    }
+    this.modelRoot = asset.root;
+    this.play('idle');
+    this.ready = true;
+  }
+
+  private play(state: AnimState) {
+    if (this.current === state) return;
+    const next = this.actions.get(state)!;
+    next.reset().play();
+    if (this.current) {
+      this.actions.get(this.current)!.crossFadeTo(next, CROSSFADE, true);
+    }
+    this.current = state;
+    this.animState = state;
+  }
+
   update(dt: number, moveX: number, moveZ: number, camYaw: number, run: boolean, jump: boolean, colliders: THREE.Box3[], crouch = false) {
-    const speed = crouch ? 2 : run ? 9 : 4.2;
-    const targetScaleY = crouch ? 0.68 : 1;
-    this.group.scale.y += (targetScaleY - this.group.scale.y) * Math.min(1, dt * 12);
+    const moving = Math.hypot(moveX, moveZ) > 0.01;
+    const targetSpeed = crouch ? CROUCH_SPEED : run ? SPRINT_SPEED : WALK_SPEED;
+
+    // Camera-relative movement direction.
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
     const wx = moveX * cos - moveZ * sin;
     const wz = moveX * sin + moveZ * cos;
     const len = Math.hypot(wx, wz);
     if (len > 0.01) {
       const nx = wx / len, nz = wz / len;
-      this.pos.x += nx * speed * dt;
-      this.pos.z += nz * speed * dt;
-      this.heading = Math.atan2(nx, nz);
-      this.speed = speed;
-      // simple walk cycle
-      const t = performance.now() * 0.012;
-      const { legL, legR, armL, armR } = this.group.userData;
-      legL.rotation.x = Math.sin(t) * 0.6; legR.rotation.x = -Math.sin(t) * 0.6;
-      armL.rotation.x = -Math.sin(t) * 0.5; armR.rotation.x = Math.sin(t) * 0.5;
+      // Smooth acceleration/deceleration toward target speed.
+      const desired = targetSpeed;
+      this.speed += (desired - this.speed) * (1 - Math.exp(-(desired > this.speed ? 6 : 9) * dt));
+      this.pos.x += nx * this.speed * dt;
+      this.pos.z += nz * this.speed * dt;
+      this.setHeadingTarget(Math.atan2(nx, nz));
     } else {
-      this.speed = 0;
-      const { legL, legR, armL, armR } = this.group.userData;
-      legL.rotation.x *= 0.8; legR.rotation.x *= 0.8; armL.rotation.x *= 0.8; armR.rotation.x *= 0.8;
+      this.speed += (0 - this.speed) * (1 - Math.exp(-9 * dt));
+      if (this.speed < 0.02) this.speed = 0;
     }
-    // gravity / jump
+
+    // Gravity and jump (no jump while crouched).
     if (jump && this.grounded && !crouch) { this.velY = 7.5; this.grounded = false; }
     this.velY -= 22 * dt;
     this.pos.y += this.velY * dt;
     if (this.pos.y <= 0) { this.pos.y = 0; this.velY = 0; this.grounded = true; }
-    collideCircle(this.pos, 0.6, colliders);
+    if (!this.wasGrounded && this.grounded) this.landingTimer = 0.25;
+    this.wasGrounded = this.grounded;
+    collideCircle(this.pos, 0.45, colliders);
     const bound = 170;
     this.pos.x = THREE.MathUtils.clamp(this.pos.x, -bound, bound);
     this.pos.z = THREE.MathUtils.clamp(this.pos.z, -bound, bound);
+
+    this.updateAnimation(dt, moving, run, crouch);
+
+    // Smooth body yaw toward heading (shortest arc).
+    const diff = Math.atan2(Math.sin(this.heading - this.group.rotation.y), Math.cos(this.heading - this.group.rotation.y));
+    this.group.rotation.y += diff * (1 - Math.exp(-TURN_RATE * dt));
     this.group.position.copy(this.pos);
-    this.group.rotation.y = this.heading;
+    // Crouch: ease the body height down (the sneak clip supplies the bent-knee pose).
+    const targetCrouch = crouch && this.grounded ? 1 : 0;
+    this.crouchAmount += (targetCrouch - this.crouchAmount) * (1 - Math.exp(-12 * dt));
+    if (this.modelRoot) this.modelRoot.scale.y = 1 - 0.12 * this.crouchAmount;
+    if (this.mixer) this.mixer.update(dt);
+  }
+
+  private setHeadingTarget(h: number) { this.heading = h; }
+
+  private updateAnimation(dt: number, moving: boolean, run: boolean, crouch: boolean) {
+    if (!this.ready) return;
+    if (!this.grounded) {
+      this.animState = 'air';
+      this.play('idle');
+      return;
+    }
+    if (this.landingTimer > 0) {
+      this.landingTimer -= dt;
+      this.animState = 'landing';
+      this.play('sneak');
+      this.setTimeScale('sneak', 0.0001);
+      return;
+    }
+    if (crouch) {
+      this.play('sneak');
+      this.setTimeScale('sneak', moving ? Math.max(0.3, this.speed / BASE_SPEED.sneak) : 0.0001);
+      return;
+    }
+    if (!moving && this.speed < 0.3) {
+      this.play('idle');
+      this.setTimeScale('idle', 1);
+      return;
+    }
+    if (run && this.speed > 5) {
+      this.play('run');
+      this.setTimeScale('run', Math.max(0.5, this.speed / BASE_SPEED.run));
+    } else {
+      this.play('walk');
+      this.setTimeScale('walk', Math.max(0.3, this.speed / BASE_SPEED.walk));
+    }
+  }
+
+  private setTimeScale(state: AnimState, s: number) {
+    const a = this.actions.get(state);
+    if (a) a.timeScale = s;
+  }
+
+  /** Current locomotion blend info for debugging and tests. */
+  debugState() {
+    return { state: this.animState, speed: this.speed, grounded: this.grounded, heading: this.heading };
   }
 }
