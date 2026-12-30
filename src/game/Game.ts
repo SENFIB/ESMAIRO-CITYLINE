@@ -6,6 +6,7 @@ import { Vehicle, VEHICLE_CATALOG } from './Vehicle';
 import { Environment } from './Environment';
 import { Pedestrians, Traffic } from './NPCs';
 import { CameraRig, CameraMode } from './CameraRig';
+import { loadCharacter } from './CharacterModel';
 import { loadSettings, saveSettings, GameSettings } from './Settings';
 
 export class Game {
@@ -166,6 +167,16 @@ export class Game {
     }
   }
 
+  /** Loads external assets (humanoid model). Throws with a readable message on failure. */
+  async init() {
+    const hint = document.getElementById('pause-hint');
+    if (hint) hint.textContent = 'در حال بارگذاری شخصیت…';
+    const asset = await loadCharacter();
+    this.player.attach(asset);
+    this.player.group.position.copy(this.player.pos);
+    if (hint) hint.textContent = 'برای شروع، روی صفحه کلیک کنید';
+  }
+
   update() {
     const dt = Math.min(this.clock.getDelta(), 0.05);
     if (this.paused) {
@@ -187,7 +198,7 @@ export class Game {
       this.player.group.visible = false;
       mode = 'drive';
     } else {
-      this.player.group.visible = true;
+      this.player.group.visible = this.player.ready;
       const run = this.input.down('ShiftLeft') || this.input.down('ShiftRight');
       const crouch = this.input.down('KeyC');
       this.player.update(dt, axis.x, axis.z, this.rig.yaw, run, this.input.down('Space'), this.city.colliders, crouch);
