@@ -36,6 +36,13 @@ Update this file at every milestone. Never mark an item done without a test or a
 - Screenshots `s-3` (moving chase, whole car visible) and `s-5` (after exit, character standing and visible) reviewed: OK.
 - The CarConcept model shows a Khronos logo on its body. It is part of the asset; keep attribution and check the logo terms before release.
 
+## Update (glass / environment)
+
+- Root cause of the near-black car: the scene had no environment map, so metallic paint (metalness 1), chrome rims and mirrors reflected almost nothing. Fix: `scene.environment` generated once with PMREM from three's `RoomEnvironment` (no external asset). Browser check `g-1-chase-seated.png`: red glossy paint, silver rims, full car visible.
+- Glass: material named `Glass` now has neutral light tint (0xc8d6e0), roughness 0.05, opacity 0.3, double-sided. Cockpit view remains readable.
+- Seated bones re-measured after a complete entry (`driving` reached): hips (0,0.52,0.45), feet (0.11,0.36,1.30)/(-0.08,0.36,1.29), hands (±0.19,0.86,0.70). Earlier measurements were taken mid-entry and are invalid.
+- Still open: the driver is not visible through the glass from the exterior chase view (only a faint shape). Needs camera angle or interior-light work, not hiding.
+
 ## Known issues (open)
 
 1. Seated legs and hips are not visually confirmed. The seat-to-pedal distance is near the leg reach (~0.87 m).

@@ -197,12 +197,18 @@ export async function loadVehicleModel(url = VEHICLE_URL): Promise<VehicleRig> {
       if (name.startsWith('Signallight')) (side < 0 ? materials.signalLeft : materials.signalRight).push(m);
       else if (name.startsWith('Brakelight')) (side < 0 ? materials.brakeLeft : materials.brakeRight).push(m);
       else materials.headlight.push(m);
-    } else if (mat instanceof THREE.MeshPhysicalMaterial && mat.transmission > 0) {
+    } else if (name === 'Glass' || (mat instanceof THREE.MeshPhysicalMaterial && mat.transmission > 0)) {
       // Transmission forces an extra full-scene pass on every frame; use plain transparent glass instead.
-      mat.transmission = 0;
-      mat.transparent = true;
-      mat.opacity = 0.35;
-      mat.depthWrite = false;
+      // Light neutral tint and low roughness so the cabin stays visible and the glass reflects the sky.
+      const glass = mat as THREE.MeshPhysicalMaterial;
+      glass.transmission = 0;
+      glass.color.set(0xc8d6e0);
+      glass.roughness = 0.05;
+      glass.metalness = 0;
+      glass.transparent = true;
+      glass.opacity = 0.3;
+      glass.depthWrite = false;
+      glass.side = THREE.DoubleSide;
     } else if (name.startsWith('Paint')) {
       materials.paint.push(mat as THREE.MeshPhysicalMaterial);
     } else if (name.startsWith('Rim')) {
